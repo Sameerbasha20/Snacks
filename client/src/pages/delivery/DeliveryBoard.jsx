@@ -8,12 +8,37 @@ import { useSocketEvent, wakeSocket } from '../../lib/socket';
 import { chime } from '../../lib/notify';
 import { useSettings } from '../../lib/slots';
 import { useNow } from '../../components/CancelCountdown';
+import { useShareLocation } from '../../lib/shareLocation';
 
 /*
   Delivery partner's screen (used on a phone). The kitchen is away from the office:
   cooked -> "Picked up" -> on the way -> "Delivered to reception" -> ready -> "Handed to customer" -> collected.
   Each card shows its SLA: pick up within N minutes of cooking, reach reception within M minutes of pickup.
 */
+
+/** Tells the partner whether customers can see them on the map, and how to fix it when they can't. */
+function SharingBanner({ state, onRetry }) {
+  if (state === 'off') return null;
+  const ok = state === 'on' || state === 'starting';
+  const text = {
+    starting: 'Turning on live location…',
+    on: 'Customers can see you on the map. Keep this page open until you reach reception.',
+    denied: "Location is blocked, so customers can't follow you. Allow location for this site in your browser settings, then tap Try again.",
+    unsupported: "This phone's browser can't share location. Customers still see the order status.",
+    error: "Couldn't get your location. Check GPS is on, then tap Try again.",
+  }[state];
+  return (
+    <div className={`mt-3 flex items-start gap-3 rounded-lg px-4 py-3 text-sm ${ok ? 'bg-ink text-paper' : 'border-2 border-saffron'}`} role="status">
+      <span className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${ok ? 'animate-pulse bg-saffron' : 'bg-saffron-deep'}`} />
+      <p className="flex-1">{text}</p>
+      {['denied', 'error'].includes(state) && (
+        <button onClick={onRetry} className="btn btn-outline min-h-9 shrink-0 px-3 text-sm">
+          Try again
+        </button>
+      )}
+    </div>
+  );
+}
 
 const minsSince = (iso, now) => (iso ? Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000)) : 0);
 
@@ -140,6 +165,10 @@ export default function DeliveryBoard() {
     return { delivered: delivered.length, ok: ok.length };
   }, [by, sla.pickup, sla.delivery]);
 
+  // Share live location only while this partner is carrying something.
+  const carrying = by.on_the_way.some((o) => o.picked_up_by === user?.id);
+  const [sharing, retrySharing] = useShareLocation(carrying);
+
   const btn = 'btn mt-4 min-h-12 w-full text-base';
 
   return (
@@ -186,6 +215,7 @@ export default function DeliveryBoard() {
             )}
           </Section>
 
+          {carrying && <SharingBanner state={sharing} onRetry={retrySharing} />}
           <Section title="On the way to reception" list={by.on_the_way} empty="Nothing on the way.">
             {(o) => (
               <Card key={o.id} order={o} highlight={minsSince(o.picked_up_at, now) > sla.delivery}>

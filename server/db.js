@@ -161,6 +161,17 @@ ALTER TABLE orders ADD CONSTRAINT orders_status_check CHECK (status IN ('placed'
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS cooked_at TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS picked_up_at TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS picked_up_by INTEGER;
+-- Live location of each delivery partner while they carry an order (one row per partner, removed when done).
+CREATE TABLE IF NOT EXISTS rider_locations (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  lat DOUBLE PRECISION NOT NULL,
+  lng DOUBLE PRECISION NOT NULL,
+  accuracy DOUBLE PRECISION,
+  at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Where this trip started: the partner's first reported position after picking up (the kitchen, in practice).
+ALTER TABLE rider_locations ADD COLUMN IF NOT EXISTS start_lat DOUBLE PRECISION;
+ALTER TABLE rider_locations ADD COLUMN IF NOT EXISTS start_lng DOUBLE PRECISION;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivered_by INTEGER;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_ref TEXT;
@@ -210,7 +221,17 @@ const DEFAULT_SETTINGS = {
   sla_delivery_minutes: '15',
   // Demo payments: customers can mark an order paid without paying (for trials). '0' turns it off.
   demo_payments: '1',
+  // Map pins for live delivery tracking, as 'lat,lng' (both optional). Kept out of the public settings.
+  // Without a kitchen pin, the map starts from where the partner's phone was at pickup.
+  kitchen_location: '',
+  reception_location: '',
 };
+
+/** '17.385,78.4867' -> { lat, lng }, or null. */
+export function parsePlace(v) {
+  const [lat, lng] = String(v || '').split(',').map(Number);
+  return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat || lng) ? { lat, lng } : null;
+}
 
 /** Short, readable code like SAMEE7K2. Unique across users. */
 export async function makeReferralCode(name, client = pool) {
@@ -323,7 +344,7 @@ const COMBO_SEED = [
   ['Veg Burger Meal', 209, 'Veg burger, masala fries and a fresh lime soda.', '/images/veg-burger.jpg', [['Veg Burger', 1], ['Masala Fries', 1], ['Fresh Lime Soda', 1]]],
 ];
 
-export async function getSettings() {
+export async function getSettings({ places = false } = {}) {
   const rows = await q('SELECT key, value FROM settings');
   const s = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map((r) => [r.key, r.value])) };
   return {
@@ -338,6 +359,8 @@ export async function getSettings() {
     sla_pickup_minutes: Number(s.sla_pickup_minutes),
     sla_delivery_minutes: Number(s.sla_delivery_minutes),
     demo_payments: s.demo_payments === '1',
+    // Only staff screens and a customer whose order is on its way get these.
+    ...(places && { kitchen_location: parsePlace(s.kitchen_location), reception_location: parsePlace(s.reception_location) }),
   };
 }
 
@@ -347,7 +370,7 @@ export async function setSettings(patch) {
       await pool.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [k, String(v)]);
     }
   }
-  return getSettings();
+  return getSettings({ places: true });
 }
 
 const ORDER_SQL = `

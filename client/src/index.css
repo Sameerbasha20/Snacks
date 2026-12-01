@@ -147,3 +147,99 @@ h3 {
     animation: none;
   }
 }
+
+/* Live delivery map */
+.live-map {
+  height: 18rem;
+  border-radius: 0.75rem;
+  overflow: hidden;
+  background: #ebe5da;
+  z-index: 0; /* keep Leaflet's panes under the navbar and modals */
+}
+.live-map .leaflet-tile-pane {
+  filter: grayscale(0.9) contrast(0.92) brightness(1.04);
+}
+.live-map .leaflet-control-attribution {
+  font-size: 10px;
+  background: rgb(245 241 234 / 0.85);
+}
+.map-pin {
+  display: inline-block;
+  transform: translate(-50%, -100%);
+  margin-top: -6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font: 700 12px/1.2 inherit;
+  white-space: nowrap;
+  box-shadow: 0 4px 10px -4px rgb(28 26 23 / 0.5);
+}
+.map-pin::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 8px;
+  height: 8px;
+  transform: translateX(-50%) rotate(45deg);
+  background: inherit;
+}
+.map-pin-dark {
+  position: relative;
+  background: var(--color-ink);
+  color: var(--color-paper);
+}
+.map-pin-light {
+  position: relative;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  border: 1.5px solid var(--color-ink);
+}
+/* The partner's dot glides between updates and pulses so it's easy to spot. */
+.rider-icon {
+  transition: transform 1.2s linear;
+}
+.leaflet-zoom-anim .rider-icon {
+  transition: none;
+}
+.rider-dot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+}
+.rider-dot::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--color-saffron);
+  opacity: 0.35;
+  animation: rider-pulse 1.8s ease-out infinite;
+}
+.rider-dot span {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--color-saffron);
+  border: 3px solid #fff;
+  box-shadow: 0 2px 6px rgb(28 26 23 / 0.4);
+}
+@keyframes rider-pulse {
+  from {
+    transform: scale(0.6);
+    opacity: 0.5;
+  }
+  to {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rider-dot::before {
+    animation: none;
+  }
+  .rider-icon {
+    transition: none;
+  }
+}

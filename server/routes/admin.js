@@ -2,7 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import QRCode from 'qrcode';
 import { config } from '../config.js';
-import { getOrder, getSettings, listOrders, nowIso, one, q, setSettings, tx } from '../db.js';
+import { getOrder, getSettings, listOrders, nowIso, one, parsePlace, q, setSettings, tx } from '../db.js';
 import { ah, requireAuth, requireRole } from '../middleware/auth.js';
 import { notifyReady } from '../push.js';
 import { startOfShopDay } from '../time.js';
@@ -122,7 +122,7 @@ router.get(
   })
 );
 
-router.get('/settings', ah(async (req, res) => res.json(await getSettings())));
+router.get('/settings', ah(async (req, res) => res.json(await getSettings({ places: true }))));
 router.put(
   '/settings',
   ah(async (req, res) => {
@@ -142,6 +142,16 @@ router.put(
       }
     }
     if (b.upi_name !== undefined) b.upi_name = String(b.upi_name).trim().slice(0, 50);
+    for (const k of ['kitchen_location', 'reception_location']) {
+      if (b[k] === undefined) continue;
+      if (b[k] === null || b[k] === '') {
+        delete b[k];
+        continue;
+      }
+      const p = typeof b[k] === 'object' ? parsePlace(`${b[k].lat},${b[k].lng}`) : parsePlace(b[k]);
+      if (!p) return res.status(400).json({ error: `That ${k === 'kitchen_location' ? 'kitchen' : 'reception'} location looks wrong. Use latitude, longitude, for example 17.4401, 78.3489.` });
+      b[k] = `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
+    }
     if (b.demo_payments !== undefined) b.demo_payments = b.demo_payments === true || b.demo_payments === '1' ? '1' : '0';
     res.json(await setSettings(b));
   })

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import toast from 'react-hot-toast';
@@ -9,11 +9,60 @@ import { reorder } from '../lib/customer';
 import { StarInput } from '../components/Stars';
 import Icon from '../components/Icon';
 import { useAuth } from '../lib/auth';
-import { useSocketEvent } from '../lib/socket';
+import { getTracking, useSocketEvent } from '../lib/socket';
+import { metresBetween } from '../lib/geo';
 import StatusTracker from '../components/StatusTracker';
 import { timeLeft, useNow } from '../components/CancelCountdown';
 import { StatusBadge } from '../components/Brand';
 import Modal from '../components/Modal';
+
+// The map library only loads when an order is actually on its way.
+const LiveMap = lazy(() => import('../components/LiveMap'));
+
+const distance = (m) => (m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(1)} km`);
+const ago = (s) => (s < 60 ? `${s} s ago` : `${Math.round(s / 60)} min ago`);
+
+/** Swiggy-style live map while the delivery partner brings the food from the kitchen to reception. */
+function LiveTracking({ order }) {
+  const [t, setT] = useState(() => getTracking(order.id));
+  const now = useNow(5000);
+  useSocketEvent('order:tracking', (all) => setT(all.get(order.id) ?? null));
+
+  const rider = t?.rider;
+  const ageS = rider ? Math.max(0, Math.round((now - new Date(rider.at).getTime()) / 1000)) : null;
+  const left = rider && t.reception ? metresBetween(rider, t.reception) : null;
+  const hasMap = !!rider;
+
+  return (
+    <section className="panel overflow-hidden p-0">
+      <div className="flex items-start justify-between gap-4 p-5">
+        <div>
+          <p className="text-xl font-bold">Your food is on the way</p>
+          <p className="mt-1 text-ink/70" aria-live="polite">
+            {!rider
+              ? 'Your delivery partner has picked it up from the kitchen. Their location will show here in a moment.'
+              : left != null && left < 40
+                ? 'Your delivery partner is at reception now.'
+                : left != null
+                  ? `Your delivery partner is about ${distance(left)} from reception.`
+                  : 'Your delivery partner is heading to reception.'}
+          </p>
+        </div>
+        {rider && (
+          <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2.5 py-1 text-xs font-semibold text-ink/70">
+            <span className={`h-2 w-2 rounded-full ${ageS < 60 ? 'bg-saffron' : 'bg-muted'}`} />
+            {ageS < 15 ? 'Live' : ago(ageS)}
+          </span>
+        )}
+      </div>
+      {hasMap && (
+        <Suspense fallback={<div className="shimmer h-72" />}>
+          <LiveMap pickup={t?.pickup} reception={t?.reception} rider={rider} className="!rounded-none" />
+        </Suspense>
+      )}
+    </section>
+  );
+}
 
 function ReadyPanel({ order }) {
   return (
@@ -168,6 +217,8 @@ export default function OrderTrack() {
 
       <div className="mt-8 space-y-6">
         <AnimatePresence>{order.status === 'ready' && <ReadyPanel order={order} />}</AnimatePresence>
+
+        {isOwner && order.status === 'on_the_way' && <LiveTracking order={order} />}
 
         {isOwner && order.status !== 'cancelled' && PAYMENT_PENDING.includes(order.payment_status) && <PayByUpi order={order} onUpdated={setOrder} />}
 

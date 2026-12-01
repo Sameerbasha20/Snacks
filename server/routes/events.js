@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { listOrders, one } from '../db.js';
+import { getSettings, listOrders, one, q } from '../db.js';
 import { ah, requireAuth } from '../middleware/auth.js';
 
 /**
@@ -43,10 +43,36 @@ router.get(
           ]),
     ]);
 
+    // Live map for a customer whose order is on its way: where their partner is, where the trip started
+    // (the kitchen pin the admin set, or else where the partner's phone was at pickup), and the reception pin if set.
+    // Rides along with this poll, so following a delivery costs no extra requests.
+    let tracking;
+    if (!staff) {
+      const rows = await q(
+        `SELECT o.id AS order_id, r.lat, r.lng, r.accuracy, r.at, r.start_lat, r.start_lng
+         FROM orders o LEFT JOIN rider_locations r ON r.user_id = o.picked_up_by AND r.at > now() - interval '3 minutes'
+         WHERE o.user_id = $1 AND o.status = 'on_the_way'`,
+        [req.user.id]
+      );
+      if (rows.length) {
+        const { kitchen_location, reception_location } = await getSettings({ places: true });
+        tracking = rows.map((r) => ({
+          order_id: r.order_id,
+          rider: r.lat == null ? null : { lat: r.lat, lng: r.lng, accuracy: r.accuracy, at: new Date(r.at).toISOString() },
+          pickup: kitchen_location
+            ? { ...kitchen_location, label: 'Kitchen' }
+            : r.lat == null || r.start_lat == null
+              ? null
+              : { lat: r.start_lat, lng: r.start_lng, label: 'Pickup' },
+          reception: reception_location,
+        }));
+      }
+    }
+
     res.set('Cache-Control', 'no-store');
     // Delivery partners get a name and phone for the handover, not the customer's email.
     const out = req.user.role === 'delivery' ? orders.map(({ customer_email, ...o }) => o) : orders;
-    res.json({ now: now.toISOString(), orders: out, active: active.a });
+    res.json({ now: now.toISOString(), orders: out, active: active.a, ...(tracking && { tracking }) });
   })
 );
 

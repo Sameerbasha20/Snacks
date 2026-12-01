@@ -7,6 +7,7 @@ import { getToken } from './api';
     order:new      a new order (kitchen and admin)
     order:updated  any change to an order
     order:ready    an order just became ready (customer)
+    order:tracking live map data for the customer's orders that are on the way (Map: order id -> tracking)
 */
 const bus = new EventTarget();
 /*
@@ -30,6 +31,7 @@ let timer = null;
 let since = null;
 let running = false;
 const seen = new Map(); // order id -> last updated_at we emitted
+let tracking = new Map(); // order id -> { rider, kitchen, reception } while on the way
 let role = null;
 
 function emit(event, payload) {
@@ -43,7 +45,7 @@ async function tick() {
   try {
     const res = await fetch(`/api/events?since=${encodeURIComponent(since)}`, { headers: { Authorization: `Bearer ${token}` } });
     if (res.ok) {
-      const { now, orders, active: busy } = await res.json();
+      const { now, orders, active: busy, tracking: live } = await res.json();
       if (gen === wakes) active = busy !== false;
       for (const o of orders) {
         const prev = seen.get(o.id);
@@ -53,6 +55,10 @@ async function tick() {
         if (isNew && role !== 'user') emit('order:new', o);
         else emit('order:updated', o);
         if (o.status === 'ready' && o.ready_at === o.updated_at) emit('order:ready', o);
+      }
+      if (role === 'user') {
+        tracking = new Map((live || []).map((t) => [t.order_id, t]));
+        emit('order:tracking', tracking);
       }
       since = now;
     }
@@ -91,6 +97,7 @@ export function connectSocket(userRole) {
   running = true;
   since = new Date().toISOString();
   seen.clear();
+  tracking = new Map();
   active = true;
   document.addEventListener('visibilitychange', onVisible);
   tick(); // one check up front to learn whether there's anything to watch
@@ -101,6 +108,9 @@ export function disconnectSocket() {
   clearTimeout(timer);
   document.removeEventListener('visibilitychange', onVisible);
 }
+
+/** The latest live map data for an order, or null (for a page that opens between polls). */
+export const getTracking = (orderId) => tracking.get(Number(orderId)) ?? null;
 
 /** Subscribe to an update event for the lifetime of a component. */
 export function useSocketEvent(event, handler) {

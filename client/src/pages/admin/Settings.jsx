@@ -14,6 +14,46 @@ function Row({ label, hint, children }) {
   );
 }
 
+const placeText = (p) => (p && typeof p === 'object' ? p.lat.toFixed(6) + ', ' + p.lng.toFixed(6) : p || '');
+
+/** A map pin for live tracking: type it, or stand at the spot with your phone and tap the button. */
+function PlaceInput({ value, onChange, label }) {
+  const [busy, setBusy] = useState(false);
+  const here = () => {
+    if (!('geolocation' in navigator)) return toast.error("This browser can't share location. Type the coordinates instead.");
+    setBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        onChange(pos.coords.latitude.toFixed(6) + ', ' + pos.coords.longitude.toFixed(6));
+        toast.success(label + ' set to where you are (within about ' + Math.round(pos.coords.accuracy) + ' m). Save to keep it.');
+        setBusy(false);
+      },
+      () => {
+        toast.error('Could not get your location. Allow location for this site, or type the coordinates.');
+        setBusy(false);
+      },
+      { enableHighAccuracy: true, timeout: 20000 }
+    );
+  };
+  const text = placeText(value);
+  const [lat, lng] = text.split(',').map((x) => x.trim());
+  return (
+    <div className="space-y-2">
+      <input className="input num" placeholder="17.440100, 78.348900" value={text} onChange={(e) => onChange(e.target.value)} aria-label={label + ' latitude, longitude'} />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <button type="button" disabled={busy} onClick={here} className="btn btn-outline min-h-9 px-3 text-sm">
+          {busy ? 'Finding you…' : 'Use where I am now'}
+        </button>
+        {lat && lng && (
+          <a href={'https://www.openstreetmap.org/?mlat=' + lat + '&mlon=' + lng + '#map=18/' + lat + '/' + lng} target="_blank" rel="noreferrer" className="text-sm font-semibold underline underline-offset-4">
+            Check on map
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function Settings() {
   const [s, setS] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -26,7 +66,8 @@ export default function Settings() {
     e.preventDefault();
     setBusy(true);
     try {
-      setS(await api('/admin/settings', { method: 'PUT', body: s }));
+      const body = { ...s, kitchen_location: placeText(s.kitchen_location), reception_location: placeText(s.reception_location) };
+      setS(await api('/admin/settings', { method: 'PUT', body }));
       toast.success('Settings saved');
     } catch (err) {
       toast.error(err.message);
@@ -65,6 +106,18 @@ export default function Settings() {
         </Row>
         <Row label="Delivery: reach reception within (minutes)" hint="Target time from pickup at the kitchen to arriving at reception. The kitchen's cook-by time allows for both targets.">
           <input className="input" type="number" min="1" value={s.sla_delivery_minutes} onChange={set('sla_delivery_minutes')} />
+        </Row>
+        <Row
+          label="Kitchen on the map"
+          hint="Where delivery partners collect cooked food. The customer's live map starts from here. If you leave it empty, the map starts from wherever the partner's phone was when they tapped Picked up. Easiest: stand in the kitchen and tap 'Use where I am now'."
+        >
+          <PlaceInput label="Kitchen" value={s.kitchen_location} onChange={(v) => setS({ ...s, kitchen_location: v })} />
+        </Row>
+        <Row
+          label="Reception on the map (optional)"
+          hint="Adds a Reception pin to the customer's live map, with the route and distance from the delivery partner. Without it the map just follows the partner. Easiest: stand at reception and tap 'Use where I am now'."
+        >
+          <PlaceInput label="Reception" value={s.reception_location} onChange={(v) => setS({ ...s, reception_location: v })} />
         </Row>
         <Row label="UPI ID" hint="Customers pay this UPI ID for every order. Check each payment arrived before the kitchen starts cooking.">
           <input className="input num" autoComplete="off" spellCheck={false} value={s.upi_id} onChange={set('upi_id')} />

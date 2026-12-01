@@ -311,10 +311,47 @@ router.patch(
       if (!moved) throw new HttpError(409, 'Someone else just updated this order. Refresh to see where it is.');
       if (target === 'collected') await rewardReferrer(client, order);
     });
+    // Stop sharing a partner's location once they carry nothing (privacy, and the map has nothing to show).
+    if (order.status === 'on_the_way') await dropIdleRiders();
     const updated = await getOrder(order.id);
     if (target === 'ready') await notifyReady(updated);
     res.json(updated);
   })
 );
+
+/**
+ * Delivery partner's phone reports where it is while they carry orders (about every 10 s).
+ * One row per partner covers all the orders they hold. Refused when they aren't carrying anything,
+ * so a partner's location is never stored off the job.
+ */
+router.post(
+  '/rider-location',
+  requireAuth,
+  requireRole('delivery'),
+  ah(async (req, res) => {
+    const lat = Number(req.body.lat);
+    const lng = Number(req.body.lng);
+    const accuracy = Number(req.body.accuracy);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw new HttpError(400, 'Invalid location');
+    const acc = Number.isFinite(accuracy) && accuracy >= 0 ? Math.min(accuracy, 100_000) : null;
+    const saved = await one(
+      // The first report of a trip (new row) also becomes its pickup point; later reports only move the partner.
+      `INSERT INTO rider_locations (user_id, lat, lng, accuracy, at, start_lat, start_lng)
+       SELECT $1, $2, $3, $4, now(), $2, $3 WHERE EXISTS (SELECT 1 FROM orders WHERE picked_up_by = $1 AND status = 'on_the_way')
+       ON CONFLICT (user_id) DO UPDATE SET lat = EXCLUDED.lat, lng = EXCLUDED.lng, accuracy = EXCLUDED.accuracy, at = EXCLUDED.at
+       RETURNING user_id`,
+      [req.user.id, lat, lng, acc]
+    );
+    if (!saved) {
+      await q('DELETE FROM rider_locations WHERE user_id = $1', [req.user.id]);
+      return res.json({ sharing: false });
+    }
+    res.json({ sharing: true });
+  })
+);
+
+export async function dropIdleRiders() {
+  await q("DELETE FROM rider_locations r WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.picked_up_by = r.user_id AND o.status = 'on_the_way')");
+}
 
 export default router;
