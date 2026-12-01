@@ -36,6 +36,30 @@ export const pool = new pg.Pool({
 
 export const nowIso = () => new Date().toISOString();
 
+/**
+ * Supabase publishes every table in `public` through its own REST API, open to the `anon` and
+ * `authenticated` roles. This app never uses that API (only the server talks to the database,
+ * as the table owner), so shut it: no grants for those roles, and row-level security on with no
+ * policies as a second lock. Owners bypass RLS, so the app is unaffected. Skipped where the roles
+ * don't exist (Neon, local Postgres).
+ */
+const LOCK_DOWN_PUBLIC_API = `
+DO $$
+DECLARE t record;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN RETURN; END IF;
+  FOR t IN SELECT c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t.relname);
+  END LOOP;
+  REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+  REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+  REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated;
+  -- Tables made later (e.g. rate_events) start closed too.
+  ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+  ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+  ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated;
+END $$;`;
+
 export async function q(sql, params = [], client = pool) {
   const { rows } = await client.query(sql, params);
   return rows;
@@ -228,6 +252,7 @@ export function ensureDb() {
       }
     }
     await pool.query(MIGRATIONS);
+    await pool.query(LOCK_DOWN_PUBLIC_API);
     for (const u of await q("SELECT id, name FROM users WHERE role = 'user' AND referral_code IS NULL")) {
       await pool.query('UPDATE users SET referral_code = $1 WHERE id = $2', [await makeReferralCode(u.name), u.id]);
     }
