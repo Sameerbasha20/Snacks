@@ -18,8 +18,12 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     if (!getToken()) return;
     api('/auth/me')
-      .then(({ user }) => afterLogin(user))
-      .catch(() => setToken(null))
+      .then(({ user, token }) => {
+        if (token) setToken(token); // renew, so the login never runs out for regular users
+        afterLogin(user);
+      })
+      // Only a rejected login logs you out; no signal or a server hiccup shouldn't.
+      .catch((e) => e.status === 401 && setToken(null))
       .finally(() => setLoading(false));
   }, [afterLogin]);
 

@@ -2,8 +2,14 @@ import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 import { one } from '../db.js';
 
+/**
+ * Stay signed in like a delivery app: customers for 60 days, staff for 14.
+ * The app asks for a fresh token each time it opens (GET /auth/me), so regular users never see a login screen.
+ * Deleting an account ends its sessions at once, because every request looks the user up.
+ */
+const LIFETIME = { user: '60d' };
 export function signToken(user) {
-  return jwt.sign({ id: user.id, role: user.role }, config.jwtSecret, { expiresIn: '12h' });
+  return jwt.sign({ id: user.id, role: user.role }, config.jwtSecret, { expiresIn: LIFETIME[user.role] ?? '14d' });
 }
 
 export async function verifyToken(token) {

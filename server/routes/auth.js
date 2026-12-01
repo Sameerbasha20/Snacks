@@ -77,6 +77,7 @@ router.post(
   })
 );
 
-router.get('/me', requireAuth, (req, res) => res.json({ user: req.user }));
+// Also hands back a fresh token, so opening the app keeps the login going.
+router.get('/me', requireAuth, (req, res) => res.json({ user: req.user, token: signToken(req.user) }));
 
 export default router;
